@@ -76,7 +76,7 @@ const char *NET_NAMES[] = {"ONLINE", "DEGRADED", "OFFLINE"};
 volatile int netState = 0;    // 0 ONLINE, 1 DEGRADED, 2 OFFLINE
 volatile int failType = 0;    // 0 none, 1 Wi-Fi failed, 2 MQTT failed
 volatile int bufCount = 0;    // readings waiting to be synced
-volatile int failMode = 0;    // test button: 0 normal, 1 Wi-Fi cut, 2 broker blocked
+volatile int failMode = 0;    // test button: 0 normal, 1 Wi-Fi cut, 2 broker blocked, 3 facility blocked
 volatile bool netButton = false;
 
 void IRAM_ATTR onNetCut() {
@@ -252,13 +252,22 @@ void alertTask(void *p) {
   }
 }
 
-// ---------- Task 4: button (woken by semaphore) ----------
+// ---------- Task 4: button (woken by semaphore, one action per press) ----------
 void buttonTask(void *p) {
   esp_task_wdt_add(NULL);
   while (true) {
     if (xSemaphoreTake(buttonSem, pdMS_TO_TICKS(1000)) == pdTRUE) {
-      Command c = {'C', 0};
-      xQueueSend(cmdQueue, &c, 0);
+      vTaskDelay(pdMS_TO_TICKS(20));            // let the bounce settle
+      if (digitalRead(PIN_CONFIRM) == LOW) {    // a real press
+        Command c = {'C', 0};
+        xQueueSend(cmdQueue, &c, 0);
+        while (digitalRead(PIN_CONFIRM) == LOW) {   // wait for release
+          esp_task_wdt_reset();
+          vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+      }
+      xSemaphoreTake(buttonSem, 0);             // clear any extra signal
     }
     esp_task_wdt_reset();
   }
@@ -391,7 +400,7 @@ bool sendFeed(PubSubClient &c, const char *user, const char *feed, const String 
 // Connects one account if needed. Waits longer after every failure (exponential backoff)
 bool keepConnected(PubSubClient &c, const char *user, const char *key,
                    uint32_t &lastTry, uint32_t &delayMs, bool medical) {
-  if (failMode == 2) {                       // test mode: broker blocked
+  if (failMode == 2 || (failMode == 3 && !medical)) {   // test mode: blocked
     if (c.connected()) c.disconnect();
     return false;
   }
@@ -454,10 +463,10 @@ void mqttTask(void *p) {
   char text[120];
 
   while (true) {
-    // Yellow button: 0 normal -> 1 Wi-Fi cut -> 2 broker blocked -> 0 ...
+    // Yellow button: 0 normal -> 1 Wi-Fi cut -> 2 broker blocked -> 3 facility blocked -> 0
     if (netButton) {
       netButton = false;
-      failMode = (failMode + 1) % 3;
+      failMode = (failMode + 1) % 4;
       if (failMode == 1) {
         logLine("[TEST] Wi-Fi cut");
         mqtt.disconnect();
@@ -466,6 +475,10 @@ void mqttTask(void *p) {
       } else if (failMode == 2) {
         logLine("[TEST] Wi-Fi back, broker blocked");
         WiFi.begin("Wokwi-GUEST", "", 6);
+      } else if (failMode == 3) {
+        logLine("[TEST] Only facility account blocked");
+        tryMed = 0;
+        delayMed = 5000;
       } else {
         logLine("[TEST] Network back to normal");
         tryMed = tryFac = 0;
@@ -702,5 +715,3 @@ void setup() {
 void loop() {
   vTaskDelay(pdMS_TO_TICKS(1000));   // all work is done in tasks
 }
-
-
