@@ -43,3 +43,4 @@ ESP32, SSD1306 OLED, DHT22, servo motor, buzzer, red and green LEDs, potentiomet
 ## Limitations
 - The offline buffer is in RAM, holds 120 readings per account and is lost on reboot.
 - Adafruit IO limits the data rate, so not every sample is uploaded.
+- - Demo video and files: https://drive.google.com/drive/folders/1lGcAIigNcDEik9Npk98of3hO0_jttAoY?usp=sharing
